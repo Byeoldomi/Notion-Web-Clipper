@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="ko">
+
+<head>
+    <meta charset="UTF-8">
+    <title>Web Clipper Settings</title>
+    <style>
+        body {
+            padding: 20px;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            max-width: 600px;
+            margin: 0 auto;
+            background-color: #f9f9f9;
+        }
+
+        h1 {
+            color: #333;
+            border-bottom: 1px solid #ddd;
+            padding-bottom: 10px;
+        }
+
+        .form-group {
+            margin-bottom: 20px;
+        }
+
+        label {
+            display: block;
+            margin-bottom: 5px;
+            font-weight: bold;
+            color: #555;
+        }
+
+        input[type="text"] {
+            width: 100%;
+            padding: 10px;
+            border: 1px solid #ccc;
+            border-radius: 4px;
+            font-size: 14px;
+            box-sizing: border-box;
+        }
+
+        .help-text {
+            font-size: 12px;
+            color: #777;
+            margin-top: 5px;
+        }
+
+        button {
+            background-color: #4CAF50;
+            color: white;
+            border: none;
+            padding: 10px 20px;
+            text-align: center;
+            text-decoration: none;
+            display: inline-block;
+            font-size: 16px;
+            border-radius: 4px;
+            cursor: pointer;
+            transition: background-color 0.3s;
+        }
+
+        button:hover {
+            background-color: #45a049;
+        }
+
+        #status {
+            margin-top: 15px;
+            font-weight: bold;
+            min-height: 20px;
+        }
+    </style>
+</head>
+
+<body>
+    <h1>Web Clipper Settings</h1>
+
+    <div class="form-group">
+        <label for="notion-api-key">Notion API Key</label>
+        <input type="text" id="notion-api-key" placeholder="secret_...">
+        <div class="help-text">Notion Developers > My Integrations에서 생성한 토큰을 입력하세요.</div>
+    </div>
+
+    <div class="form-group">
+        <label for="notion-db-id">Notion Database ID</label>
+        <input type="text" id="notion-db-id" placeholder="32자리 ID">
+        <div class="help-text">데이터베이스 URL에서 "notion.so/" 뒤의 32자리 문자열입니다.</div>
+    </div>
+
+    <button id="save-settings">저장 (Save)</button>
+    <div id="status"></div>
+
+    <script src="options.js"></script>
+</body>
+
+</html>
