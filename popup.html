@@ -4,19 +4,56 @@
 <head>
     <meta charset="UTF-8">
     <link rel="stylesheet" href="popup.css">
-    <title>Web Clipper</title>
+    <title>Cliption</title>
 </head>
 
 <body>
-    <div class="container">
-        <h1>Web Clipper</h1>
-        <button id="clip-btn">스크랩 (Clip)</button>
-        <div id="status"></div>
-
-        <div class="settings-link">
-            <button id="open-options" class="secondary-btn">설정 (Settings)</button>
-        </div>
+    <div class="header">
+        <div class="logo">Cliption</div>
+        <div class="settings-icon" id="open-options">⚙️</div>
     </div>
+
+    <div class="container">
+        <div class="section" id="url-section">
+            <div class="label">URL</div>
+            <div class="url-display" id="target-url">Detecting...</div>
+            <div class="url-source" id="url-source-badge"></div>
+        </div>
+
+        <div class="section">
+            <div class="label">Title</div>
+            <input type="text" id="page-title" placeholder="Loading title...">
+        </div>
+
+        <div class="section">
+            <div class="label">Save To</div>
+            <div class="db-display" id="db-name">Loading settings...</div>
+        </div>
+
+        <div class="section">
+            <div class="label">Type</div>
+            <select id="content-type" class="type-select">
+                <option value="Newsletter">Newsletter</option>
+                <option value="Blog">Blog</option>
+            </select>
+        </div>
+
+        <div class="section options-toggle">
+            <details>
+                <summary>Options</summary>
+                <div class="option-row">
+                    <label class="checkbox-label">
+                        <input type="checkbox" id="mode-append"> Append to Page? (Future)
+                    </label>
+                    <!-- Add tags or other options here later -->
+                </div>
+            </details>
+        </div>
+
+        <button id="clip-btn">Clip to Notion</button>
+        <div id="status"></div>
+    </div>
+
     <script src="popup.js"></script>
 </body>
 

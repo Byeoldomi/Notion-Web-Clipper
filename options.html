@@ -3,90 +3,129 @@
 
 <head>
     <meta charset="UTF-8">
-    <title>Web Clipper Settings</title>
+    <title>Cliption Settings</title>
     <style>
         body {
-            padding: 20px;
-            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            padding: 40px;
+            font-family: 'Segoe UI', -apple-system, BlinkMacSystemFont, Roboto, sans-serif;
             max-width: 600px;
             margin: 0 auto;
-            background-color: #f9f9f9;
+            background-color: #FFFFFF;
+            color: #000000;
         }
 
         h1 {
-            color: #333;
-            border-bottom: 1px solid #ddd;
+            font-size: 24px;
+            font-weight: 700;
+            margin-bottom: 30px;
+            letter-spacing: -0.5px;
+            border-bottom: 2px solid #000;
             padding-bottom: 10px;
         }
 
         .form-group {
-            margin-bottom: 20px;
+            margin-bottom: 25px;
         }
 
         label {
             display: block;
-            margin-bottom: 5px;
-            font-weight: bold;
-            color: #555;
+            margin-bottom: 8px;
+            font-weight: 600;
+            font-size: 14px;
+            color: #333;
         }
 
         input[type="text"] {
             width: 100%;
-            padding: 10px;
-            border: 1px solid #ccc;
-            border-radius: 4px;
+            padding: 12px;
+            border: 1px solid #E0E0E0;
+            border-radius: 6px;
             font-size: 14px;
             box-sizing: border-box;
+            transition: border-color 0.2s;
+        }
+
+        input[type="text"]:focus {
+            border-color: #000;
+            outline: none;
         }
 
         .help-text {
-            font-size: 12px;
-            color: #777;
-            margin-top: 5px;
+            font-size: 13px;
+            color: #888;
+            margin-top: 6px;
+            line-height: 1.5;
         }
 
         button {
-            background-color: #4CAF50;
-            color: white;
+            background-color: #000000;
+            color: #FFFFFF;
             border: none;
-            padding: 10px 20px;
+            padding: 14px 24px;
             text-align: center;
             text-decoration: none;
             display: inline-block;
-            font-size: 16px;
-            border-radius: 4px;
+            font-size: 15px;
+            font-weight: 600;
+            border-radius: 8px;
             cursor: pointer;
-            transition: background-color 0.3s;
+            transition: opacity 0.2s;
         }
 
         button:hover {
-            background-color: #45a049;
+            opacity: 0.8;
         }
 
         #status {
-            margin-top: 15px;
-            font-weight: bold;
+            margin-top: 20px;
+            font-size: 14px;
+            font-weight: 500;
             min-height: 20px;
+        }
+
+        .info-box {
+            background-color: #F9F9F9;
+            padding: 15px;
+            border-radius: 8px;
+            font-size: 13px;
+            color: #555;
+            margin-bottom: 30px;
+        }
+
+        code {
+            background: #EEE;
+            padding: 2px 4px;
+            border-radius: 4px;
+            font-family: monospace;
         }
     </style>
 </head>
 
 <body>
-    <h1>Web Clipper Settings</h1>
+    <h1>Settings</h1>
+
+    <div class="info-box">
+        <strong>How to get tokens:</strong><br>
+        1. Go to <a href="https://www.notion.so/my-integrations" target="_blank">notion.so/my-integrations</a> and
+        create a New Integration.<br>
+        2. Copy the "Internal Integration Secret".<br>
+        3. Share your target Database with this integration (Three dots > Connections > Connect to...).
+    </div>
 
     <div class="form-group">
-        <label for="notion-api-key">Notion API Key</label>
+        <label for="notion-api-key">Notion Internal Integration Token</label>
         <input type="text" id="notion-api-key" placeholder="secret_...">
-        <div class="help-text">Notion Developers > My Integrations에서 생성한 토큰을 입력하세요.</div>
+        <div class="help-text">Starts with <code>secret_</code></div>
     </div>
 
     <div class="form-group">
-        <label for="notion-db-id">Notion Database ID</label>
-        <input type="text" id="notion-db-id" placeholder="32자리 ID">
-        <div class="help-text">데이터베이스 URL에서 "notion.so/" 뒤의 32자리 문자열입니다.</div>
+        <label for="notion-db-id">Target Database ID</label>
+        <input type="text" id="notion-db-id" placeholder="Database ID">
+        <div class="help-text">Copy from the database URL. It's the 32-character part after <code>notion.so/</code> and
+            before <code>?</code>.</div>
     </div>
 
-    <button id="save-settings">저장 (Save)</button>
+    <button id="save-settings">Save Settings</button>
     <div id="status"></div>
 
     <script src="options.js"></script>

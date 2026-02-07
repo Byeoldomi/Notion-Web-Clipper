@@ -1,13 +1,14 @@
 {
     "manifest_version": 3,
-    "name": "Web Clipper",
+    "name": "Cliption",
     "version": "1.0",
     "description": "A simple extension to clip web content.",
     "permissions": [
         "activeTab",
         "scripting",
         "storage",
-        "bookmarks"
+        "bookmarks",
+        "clipboardRead"
     ],
     "host_permissions": [
         "https://api.notion.com/*"

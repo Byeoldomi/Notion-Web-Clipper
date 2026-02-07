@@ -1,61 +1,146 @@
 body {
-    width: 250px;
-    padding: 15px;
-    font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
-    background-color: #f9f9f9;
+    width: 340px;
+    height: 420px;
+    margin: 0;
+    padding: 0;
+    font-family: 'Segoe UI', -apple-system, BlinkMacSystemFont, Roboto, sans-serif;
+    background-color: #FFFFFF;
+    color: #000000;
+    box-sizing: border-box;
+}
+
+.header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 20px 20px 10px 20px;
+    border-bottom: 1px solid #F0F0F0;
+}
+
+.logo {
+    font-weight: 700;
+    font-size: 16px;
+    letter-spacing: -0.5px;
+}
+
+.settings-icon {
+    cursor: pointer;
+    opacity: 0.3;
+    transition: opacity 0.2s;
+    font-size: 16px;
+}
+
+.settings-icon:hover {
+    opacity: 1;
 }
 
 .container {
+    padding: 20px;
     display: flex;
     flex-direction: column;
-    gap: 10px;
-    text-align: center;
+    gap: 15px;
 }
 
-h1 {
-    font-size: 18px;
-    margin: 0;
+.section {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+}
+
+.label {
+    font-size: 11px;
+    font-weight: 600;
+    color: #B0B0B0;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+}
+
+.url-display {
+    font-size: 13px;
     color: #333;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    background: #F9F9F9;
+    padding: 8px;
+    border-radius: 6px;
+    border: 1px solid #EEEEEE;
 }
 
-button {
-    background-color: #4CAF50;
-    color: white;
-    border: none;
-    padding: 10px 20px;
-    text-align: center;
-    text-decoration: none;
-    display: inline-block;
-    font-size: 14px;
-    border-radius: 4px;
-    cursor: pointer;
-    transition: background-color 0.3s;
+.url-source {
+    font-size: 10px;
+    color: #4CAF50;
+    /* Green for detected */
+    height: 12px;
 }
 
-button:hover {
-    background-color: #45a049;
-}
-
-.secondary-btn {
-    background-color: #666;
-    font-size: 12px;
-    padding: 8px 16px;
+input[type="text"] {
     width: 100%;
+    padding: 10px;
+    border: 1px solid #E0E0E0;
+    border-radius: 6px;
+    font-size: 14px;
+    box-sizing: border-box;
+    outline: none;
+    transition: border-color 0.2s;
 }
 
-.secondary-btn:hover {
-    background-color: #555;
+input[type="text"]:focus {
+    border-color: #000;
+}
+
+.db-display {
+    font-size: 13px;
+    color: #555;
+    padding: 8px 0;
+}
+
+#clip-btn {
+    margin-top: 10px;
+    background-color: #000000;
+    color: #FFFFFF;
+    border: none;
+    padding: 12px;
+    border-radius: 8px;
+    font-size: 14px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: transform 0.1s, opacity 0.2s;
+}
+
+#clip-btn:hover {
+    opacity: 0.9;
+}
+
+#clip-btn:active {
+    transform: scale(0.98);
 }
 
 #status {
     font-size: 12px;
     color: #666;
+    text-align: center;
     min-height: 20px;
-    word-break: break-all;
 }
 
-.settings-link {
-    border-top: 1px solid #ddd;
-    padding-top: 10px;
-    margin-top: 5px;
+/* Options Details */
+details {
+    font-size: 12px;
+    color: #888;
+}
+
+summary {
+    cursor: pointer;
+    margin-bottom: 5px;
+}
+
+.option-row {
+    padding: 5px 0;
+}
+
+.checkbox-label {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    cursor: pointer;
 }
