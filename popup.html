@@ -32,10 +32,16 @@
 
         <div class="section">
             <div class="label">Type</div>
-            <select id="content-type" class="type-select">
-                <option value="Newsletter">Newsletter</option>
-                <option value="Blog">Blog</option>
-            </select>
+            <div class="tag-container">
+                <label class="tag-option">
+                    <input type="radio" name="contentType" value="Newsletter" checked>
+                    <span>Newsletter</span>
+                </label>
+                <label class="tag-option">
+                    <input type="radio" name="contentType" value="Blog">
+                    <span>Blog</span>
+                </label>
+            </div>
         </div>
 
         <div class="section options-toggle">

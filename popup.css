@@ -144,3 +144,44 @@ summary {
     gap: 5px;
     cursor: pointer;
 }
+
+/* Notion Tag Styles for Radio Buttons */
+.tag-container {
+    display: flex;
+    gap: 8px;
+    margin-top: 5px;
+}
+
+.tag-option input {
+    display: none;
+}
+
+.tag-option span {
+    display: inline-flex;
+    align-items: center;
+    padding: 6px 12px;
+    border-radius: 4px;
+    font-size: 14px;
+    cursor: pointer;
+    background-color: #FFFFFF;
+    color: #9B9A97;
+    border: 1px solid #E0E0E0;
+    transition: all 0.2s;
+    user-select: none;
+}
+
+.tag-option input:checked+span {
+    background-color: #E3E2E0;
+    /* Notion Gray */
+    color: #37352F;
+    border-color: #E3E2E0;
+    font-weight: 500;
+}
+
+.tag-option span:hover {
+    background-color: #F7F7F5;
+}
+
+.tag-option input:checked+span:hover {
+    background-color: #D3D1CB;
+}
