@@ -1,326 +1,850 @@
-console.log('[Cliption] Content script loaded.');
 
-chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
-    console.log('[Cliption] Message received:', request);
-    if (request.action === 'clip') {
-        // [New] Async 처리를 위해 비동기 함수 호출 후 응답
-        (async () => {
-            try {
-                const result = await extractContent();
-                console.log('[Cliption] Extraction result:', result);
-                sendResponse({ success: true, data: result });
-            } catch (error) {
-                console.error('[Cliption] Extraction Error:', error);
-                sendResponse({ success: false, error: error.message });
-            }
-        })();
-        return true; // 비동기 응답을 위해 true 리턴 필수
+(function () {
+    console.log('[Cliption] Content script loaded.');
+
+    if (window.hasRun) {
+        console.log('[Cliption] Content script already loaded.');
+        return;
     }
-});
+    window.hasRun = true;
 
-async function extractContent() {
-    console.log("[Cliption] Extracting from:", window.location.href);
+    // -------------------------------------------------------------------
+    // [Configuration]
+    // -------------------------------------------------------------------
 
-    // [New] 광고성 컨테이너 강력 배제 (ID/Class 기반 & Selector 재활용)
-    const junkSelectors = [
+    const CONFIG = {
+        TIMEOUT_MS: 30000,
+        SAFE_TEXT_LENGTH: 50
+    };
+
+    const JUNK_SELECTORS = [
         '.adsbygoogle', '.se-ad', '#gfp_sf_align', '.ader-ad',
-        'iframe[src*="ad"]', 'iframe[src*="banner"]',
-        'script', 'style',
-        '.power_link', '#ad_post_view',
-        '.suggestion_one_layer',
-        '.revenue_unit_wrap',
-        '#comment_area', '.post_footer_contents',
-        // [New] 쇼핑 관련 셀렉터 추가 (명확한 경우만)
-        '.products_list', '.sn_target',
-        // [New] 네이버 파워링크/비즈 사이트 관련
-        '.ad_section', '.business_link', '.w_ad_area',
-        // [New] ader.naver.com (사용자 신고 광고)
-        'iframe[src*="ader.naver.com"]', 'a[href*="ader.naver.com"]', '.ader_area',
-        // [New] 기타 흔한 광고 클래스
-        '.ad_banner', '.ad_content', '.ad_wrap'
+        'iframe[src*="ad"]', 'iframe[src*="banner"]', 'iframe[src*="ader.naver.com"]',
+        'iframe[src*="google.com"]', 'iframe[src*="googlesyndication.com"]', 'iframe[src*="doubleclick.net"]',
+        'iframe[src*="recaptcha"]', 'iframe[src*="gstatic.com"]', 'iframe[title*="recaptcha"]',
+        'div[id*="google_ads"]', 'div[id*="gpt_unit"]', 'div[class*="ad_"]', 'div[class*="banner"]',
+        'script', 'style', '.power_link', '#ad_post_view',
+        '.suggestion_one_layer', '.revenue_unit_wrap', '#comment_area', '.post_footer_contents',
+        '.products_list', '.sn_target', '.ad_section', '.business_link', '.w_ad_area',
+        '.ad_banner', '.ad_wrap', '.ader_area',
+        '#category', '.blog2_category', '#blog-category', '.nick', '.buddy_list', '#profile-area',
+        '.another_category', '.category_list', '.post_btn_sharing',
+        'a[href*="declare"]', '.btn_report', '.report_area',
+        '.unsubscribe', '.subscription-info', '.email-footer'
     ];
 
-    // [New] iframe 내부까지 샅샅이 뒤지는 보강 로직 (재귀적 탐색)
-    function searchCandidate(doc, isIframe = false) {
-        // [New] 우선적으로 문서 내의 명백한 광고 요소 제거 (탐색 전 청소)
-        junkSelectors.forEach(sel => {
-            const ads = doc.querySelectorAll(sel);
-            ads.forEach(ad => {
-                // 부모 요소까지 같이 날려야 하는 경우 (예: 링크를 감싼 박스)
-                // 하지만 위험하므로 본인만 삭제하거나 display:none
-                ad.remove();
-            });
-        });
+    const AD_TEXT_PATTERNS = [
+        'ader.naver.com', 'HEIZE MOTORS', '광고', '파워링크', 'NAVER 지식iN',
+        '주목할 만한 상품', 'NAVER잠깐', '신고하기', 'googlesyndication.com', 'recaptcha'
+    ];
 
-        // [New] 텍스트 기반 강력 청소 (ader.naver.com 등)
-        const allTextNodes = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT, null, false);
-        let node;
-        while (node = allTextNodes.nextNode()) {
-            if (node.nodeValue && (
-                node.nodeValue.includes('ader.naver.com') ||
-                node.nodeValue.includes('HEIZE MOTORS')  // 사용자 신고 특정 광고주
-            )) {
-                // 부모 노드(P, DIV, A 등) 삭제
-                let parent = node.parentNode;
-                if (parent && parent !== doc.body) {
-                    // [Safety] 너무 큰 영역을 날리지 않도록 주의 (P, SPAN, A, LI 정도만)
-                    const safeTags = ['P', 'SPAN', 'A', 'LI', 'STRONG', 'B', 'EM', 'DIV'];
-                    if (safeTags.includes(parent.tagName)) {
-                        // console.log('Removing text-based ad:', parent);
-                        parent.remove();
+    const REMOVABLE_TAGS = ['P', 'SPAN', 'A', 'LI', 'STRONG', 'B', 'EM', 'DIV'];
+
+    const WHITELIST_CLASSES = [
+        'se-main-container', 'se_doc_viewer', 'se-viewer', 'post_ct',
+        'stb-container', 'maily-content', 'article-content', 'post-content', 'entry-content', 'view-content',
+        'tt-body-page', 'letter-body', 'newsletter-body'
+    ];
+    const WHITELIST_IDS = ['postViewArea', 'main-content', 'article-content', 'pro-entry-content', 'entry-body', 'post-view'];
+
+
+    // -------------------------------------------------------------------
+    // [Core Logic] Message Listener & Extraction
+    // -------------------------------------------------------------------
+
+    let currentPhase = 'Idle';
+    let latestSafeContent = null;
+
+    chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
+        console.log('[Cliption] Message received:', request);
+
+        if (request.action === 'clip') {
+            (async () => {
+                const safeSendResponse = (response) => {
+                    try {
+                        if (chrome.runtime.lastError) {
+                            console.warn('[Cliption] Runtime error before sendResponse:', chrome.runtime.lastError);
+                        }
+                        sendResponse(response);
+                    } catch (e) {
+                        console.warn('[Cliption] Failed to send response (Port closed?):', e.message);
+                    }
+                };
+
+                try {
+                    const extractionPromise = extractContent();
+
+                    const timeoutPromise = new Promise((resolve) =>
+                        setTimeout(async () => {
+                            console.warn(`[Cliption] Timed out during phase: ${currentPhase}`);
+
+                            if (currentPhase === 'Complete' || currentPhase === 'Serializing') {
+                                console.log('[Cliption] Task completed/serializing. Prioritizing latestSafeContent immediately.');
+                                if (latestSafeContent) {
+                                    resolve(latestSafeContent);
+                                    return;
+                                }
+                                resolve({ timeout: true, checkCompletion: true });
+                            } else if (currentPhase.includes('Cleaning')) {
+                                resolve({ timeout: true, checkCompletion: true, isCleaning: true });
+                            } else if (latestSafeContent) {
+                                console.log('[Cliption] Returning interim result due to timeout.');
+                                resolve(latestSafeContent);
+                            } else {
+                                resolve({
+                                    timeout: true,
+                                    title: document.title,
+                                    url: window.location.href,
+                                    content: getTimeoutFallbackContent(currentPhase),
+                                    isRaw: true
+                                });
+                            }
+                        }, CONFIG.TIMEOUT_MS)
+                    );
+
+                    let result = await Promise.race([extractionPromise, timeoutPromise]);
+
+                    if (result.timeout && result.checkCompletion) {
+                        const gracePeriod = result.isCleaning ? 5000 : 3000;
+                        try {
+                            console.log(`[Cliption] Attempting to recover result (${gracePeriod}ms grace)...`);
+                            const recoveryPromise = new Promise((res, rej) => {
+                                extractionPromise.then(res).catch(rej);
+                                setTimeout(() => rej(new Error('Hard Timeout')), gracePeriod);
+                            });
+                            result = await recoveryPromise;
+                            console.log('[Cliption] Recovered result successfully!');
+                        } catch (e) {
+                            console.warn('[Cliption] Recovery failed, using latestSafeContent if available.');
+                            if (latestSafeContent) result = latestSafeContent;
+                        }
+                    }
+
+                    if (!result || !result.content || (isSecurityScript(result.content) && !result.isRaw)) {
+                        console.warn('[Cliption] Extraction returned empty or security script during phase:', currentPhase);
+                        const fallbackMsg = isSecurityScript(result.content) ?
+                            "Security script/ad detected. Original content inaccessible due to security policies (e.g., iframe protections)." :
+                            "No content found.";
+
+                        console.log('[Cliption] Activating Raw Text Fallback Mode (Ultimate).');
+
+                        let rawTextDump = "";
+                        const fallbackElement = findLargestTextBlockElement(document.body);
+                        if (fallbackElement) {
+                            rawTextDump = fallbackElement.innerText || fallbackElement.textContent || "";
+                            if (rawTextDump.length < 200) {
+                                rawTextDump = document.body.innerText || document.body.textContent || "";
+                            }
+                        } else {
+                            rawTextDump = document.body.innerText || document.body.textContent || "";
+                        }
+
+                        const formattedRawText = rawTextDump
+                            .replace(/</g, '&lt;')
+                            .split('\n')
+                            .map(line => line.trim())
+                            .filter(line => line.length > 0)
+                            .join('\n\n');
+
+                        const fallback = {
+                            title: document.title,
+                            url: window.location.href,
+                            content: `<div style="white-space: pre-wrap; font-family: sans-serif; line-height: 1.6; padding: 20px; color: #333; border-left: 5px solid #ff9800; background: #fff8e1;">
+                                <h3 style="margin-top:0; color: #e65100;">⚠️ [System] ${fallbackMsg}</h3>
+                                <p style="color: #666; font-size: 0.9em; margin-bottom: 20px;">
+                                    Could not extract structured content. Below is the raw text found on the page.
+                                </p>
+                                <hr style="border: 0; border-top: 1px solid #ffcc80; margin: 20px 0;">
+                                <div style="font-size: 1em;">${formattedRawText}</div>
+                            </div>`,
+                            isRaw: true,
+                            error: fallbackMsg
+                        };
+                        safeSendResponse({ success: true, data: fallback });
+                        return;
+                    }
+
+                    console.log('[Cliption] Extraction success! Length:', result.content.length);
+                    safeSendResponse({ success: true, data: result });
+
+                } catch (error) {
+                    console.error(`[Cliption] Extraction CRITICAL Error during phase ${currentPhase}:`, error);
+                    safeSendResponse({
+                        success: true,
+                        data: {
+                            title: document.title,
+                            url: window.location.href,
+                            content: getRawFallbackContent(error.message + ` (Phase: ${currentPhase})`),
+                            isRaw: true,
+                            error: error.message
+                        }
+                    });
+                }
+            })();
+            return true;
+        }
+    });
+
+    function isSecurityScript(content) {
+        if (!content) return true;
+        if (content.match(/var\s+clients\s*=/)) return true;
+        if (content.includes('window.addEventListener("message"')) return true;
+        if (content.includes('g-recaptcha-response')) return true;
+
+        const keyPhrases = [
+            'googlesyndication.com', 'recaptcha', 'sodar', 'doubleclick.net', 'gstatic.com',
+            'show_ads.js', 'gpt.js', 'h.js'
+        ];
+
+        if (keyPhrases.some(phrase => content.includes(phrase))) return true;
+
+        return (content.match(/var\s+[a-zA-Z0-9_]+\s*=/g) || []).length > 20;
+    }
+
+    function getTimeoutFallbackContent(phase = 'Unknown') {
+        return `<div style="padding:10px; border:2px solid orange; background:#fff3e0; color:#d84315; margin-bottom:20px; font-weight:bold;">
+            ⚠️ [System] Content processing timed out during [${phase}]. Showing raw content.
+        </div>` + getRawFallbackContent();
+    }
+
+    function getRawFallbackContent(errorMessage = null) {
+        const el = document.body || document.documentElement;
+        const msg = errorMessage ? `Error: ${errorMessage}\n\n` : '';
+        const rawText = el.innerText || el.textContent || "";
+        return `<p style="white-space: pre-wrap;">${msg}${rawText.replace(/</g, '&lt;')}</p>`;
+    }
+
+    function findLargestTextBlockElement(root) {
+        let maxLen = 0;
+        let maxNode = null;
+
+        function traverse(node) {
+            if (node.nodeType === Node.ELEMENT_NODE) {
+                if (['SCRIPT', 'STYLE', 'svg', 'iframe', 'nav', 'header', 'footer', 'noscript'].includes(node.tagName)) return;
+                if (isSecurityElement(node)) return;
+
+                const text = node.innerText || "";
+                if (isSecurityScript(text)) return;
+
+                if (text.length > maxLen) {
+                    maxLen = text.length;
+                    maxNode = node;
+                }
+                Array.from(node.children).forEach(traverse);
+            }
+        }
+        traverse(root);
+        return maxNode;
+    }
+
+    async function extractContent() {
+        console.time('[Cliption] Full Extraction');
+
+        currentPhase = 'Searching Candidates';
+        console.time('[Cliption] Searching');
+        let candidates = [];
+
+        let naverContainer = document.querySelector('.se-main-container') ||
+            document.querySelector('#postViewArea') ||
+            document.querySelector('#entry-body');
+
+        if (window.location.hostname.includes('blog.naver.com')) {
+            const mainFrame = document.querySelector('iframe#mainFrame');
+            if (mainFrame) {
+                try {
+                    const frameDoc = mainFrame.contentDocument || mainFrame.contentWindow.document;
+                    if (frameDoc) {
+                        naverContainer = frameDoc.querySelector('.se-main-container') ||
+                            frameDoc.querySelector('#postViewArea') ||
+                            frameDoc.querySelector('#entry-body');
+                        if (naverContainer) {
+                            console.log('[Cliption] Found Naver Main Container inside iframe.');
+                            const proxyElement = document.createElement('div');
+                            proxyElement.innerHTML = naverContainer.innerHTML;
+                            proxyElement.className = naverContainer.className;
+                            proxyElement.id = naverContainer.id;
+                            candidates.push({ element: proxyElement, html: naverContainer.innerHTML, score: 9999999, baseURI: frameDoc.baseURI });
+                        }
+                    }
+                } catch (e) {
+                    console.warn('[Cliption] Naver MainFrame Access Blocked:', e);
+                    console.log('[Cliption] Trying explicit top-level search for Naver classes due to blocked iframe.');
+                    const fallbackSelectors = ['.se-main-container', '#postViewArea', '#entry-body', '.se_doc_viewer', '.se-viewer'];
+                    fallbackSelectors.forEach(sel => {
+                        const el = document.querySelector(sel);
+                        if (el) {
+                            candidates.push({ element: el, html: el.innerHTML, score: 800000, baseURI: document.baseURI });
+                        }
+                    });
+                }
+            }
+        }
+
+        if (naverContainer && candidates.length === 0) {
+            candidates.push({ element: naverContainer, html: naverContainer.innerHTML, score: 9999999, baseURI: document.baseURI });
+        } else if (candidates.length === 0) {
+            const mainFrame = document.querySelector('iframe#mainFrame');
+            if (mainFrame) {
+                try {
+                    const frameDoc = mainFrame.contentDocument || mainFrame.contentWindow.document;
+                    if (frameDoc) {
+                        const iframeCandidates = searchCandidates(frameDoc, true);
+                        candidates.push(...iframeCandidates);
+                    }
+                } catch (e) {
+                    console.warn('[Cliption] MainFrame Access Error (Security/Cross-Origin?):', e);
+                    const topLevelCandidates = searchCandidates(document);
+                    candidates.push(...topLevelCandidates);
+                }
+            }
+
+            if (candidates.length === 0 || (candidates[0] && candidates[0].score < 800000)) {
+                const docCandidates = searchCandidates(document);
+                candidates.push(...docCandidates);
+            }
+        }
+        console.timeEnd('[Cliption] Searching');
+
+        candidates.sort((a, b) => b.score - a.score);
+        candidates = candidates.filter(c => !isSecurityScript(c.html));
+        const topCandidates = candidates.slice(0, 3);
+
+        if (topCandidates.length === 0) {
+            console.warn('[Cliption] No good candidates found. Trying exhaustive fallback (Optimized Density Scan).');
+
+            // [New] Forced fallback via explicit selector search first
+            const fallbackSelectors = ['article', 'main', '.content', '#content', '.post', '.entry'];
+            fallbackSelectors.forEach(sel => {
+                const el = document.querySelector(sel);
+                if (el && !isSecurityElement(el) && el.textContent.length > 200) {
+                    topCandidates.push({ element: el, html: el.innerHTML, score: 500000, baseURI: document.baseURI });
+                }
+            });
+
+            if (topCandidates.length === 0) {
+                const largestBlock = findLargestTextBlockElement(document.body);
+                if (largestBlock && largestBlock.innerText.length > 200) {
+                    console.log('[Cliption] Creating candidate from largest text block.');
+                    topCandidates.push({
+                        element: largestBlock,
+                        html: largestBlock.innerHTML,
+                        score: 500000,
+                        baseURI: document.baseURI
+                    });
+                } else {
+                    const fallbackCandidates = searchCandidates(document, false, true);
+                    const cleanFallbacks = fallbackCandidates.filter(c => !isSecurityScript(c.html));
+                    cleanFallbacks.sort((a, b) => b.score - a.score);
+
+                    if (cleanFallbacks.length > 0) {
+                        topCandidates.push(cleanFallbacks[0]);
                     } else {
-                        // DIV나 SECTION 같은 큰 컨테이너라면 텍스트만 지움
-                        node.nodeValue = '';
+                        console.warn('[Cliption] Exhaustive search failed.');
+                        return {
+                            title: document.title,
+                            url: window.location.href,
+                            content: null,
+                            isRaw: true
+                        };
                     }
                 }
             }
         }
 
-        // 1. 우선순위 높은 컨테이너 탐색
-        let container = doc.querySelector('.se-main-container') ||
-            doc.querySelector('#postViewArea') ||
-            doc.querySelector('.se_doc_viewer') ||
-            doc.querySelector('.se-viewer') ||
-            doc.querySelector('.post_ct');
+        console.log(`[Cliption] Found ${topCandidates.length} potential candidates. Top score: ${topCandidates[0].score}`);
+        let finalContainer = null;
+        let baseURI = document.baseURI;
+        let usedFallback = false;
 
-        // [Fix] 컨테이너가 찾았더라도, 그 안에 텍스트가 너무 적으면(광고일 수 있음) 패스? -> 너무 엄격함. 해제.
-        if (container) {
-            return { element: container, score: 999999 + container.innerText.length };
+        currentPhase = 'Cleaning Candidates';
+
+        for (let i = 0; i < topCandidates.length; i++) {
+            const candidate = topCandidates[i];
+            const isTopCandidate = (i === 0 || candidate === topCandidates[0]);
+            console.log(`[Cliption] Cleaning candidate #${i + 1} (Score: ${candidate.score})`);
+
+            await new Promise(r => setTimeout(r, 0));
+
+            const result = await cleanCandidate(candidate, isTopCandidate);
+
+            if (result.isValid) {
+                const isScript = isSecurityScript(result.container.textContent);
+                if (isScript) {
+                    console.warn(`[Cliption] Candidate #${i + 1} cleaned but still looks like a security script. Discarding.`);
+                    continue;
+                }
+
+                if (result.isConservative && !isTopCandidate) {
+                    console.warn(`[Cliption] Candidate #${i + 1} triggered Stop Loss.`);
+                } else if (result.isForcedTop) {
+                    console.warn(`[Cliption] Candidate #1 forced usage with minimal cleaning.`);
+                }
+
+                finalContainer = result.container;
+                baseURI = candidate.baseURI || document.baseURI;
+
+                latestSafeContent = {
+                    title: document.title,
+                    url: window.location.href,
+                    content: finalContainer.innerHTML,
+                    isRaw: result.isConservative || result.isForcedTop
+                };
+
+                break;
+            } else {
+                console.warn(`[Cliption] Candidate #${i + 1} failed cleaning (empty/invalid).`);
+            }
         }
 
-        // 2. 없으면 가장 텍스트가 많은 블록 찾기 (Fallback)
-        const candidateTags = ['div', 'article', 'section', 'main', 'td', 'li']; // [Fix] li 추가 (목록형 광고 대비)
-        const allCandidates = [];
-        candidateTags.forEach(tag => {
-            allCandidates.push(...Array.from(doc.querySelectorAll(tag)));
+        if (!finalContainer) {
+            currentPhase = 'Safety Net Recovery';
+            console.warn('[Cliption] All candidates failed. Activating Safety Net.');
+            const best = topCandidates[0];
+            const safetyNet = createMinimalCleanContainer(best.html, best.baseURI || document.baseURI);
+
+            if (!isSecurityScript(safetyNet.textContent)) {
+                finalContainer = safetyNet;
+                usedFallback = true;
+
+                latestSafeContent = {
+                    title: document.title,
+                    url: window.location.href,
+                    content: safetyNet.innerHTML,
+                    isRaw: true
+                };
+            } else {
+                console.warn('[Cliption] Safety Net also contains security script.');
+            }
+        }
+
+        currentPhase = 'Final Checks';
+
+        if (!finalContainer || (finalContainer.textContent.trim().length === 0 && finalContainer.querySelectorAll('img').length === 0)) {
+            return {
+                title: document.title,
+                url: window.location.href,
+                content: null,
+                isRaw: true
+            };
+        }
+
+        currentPhase = 'Serializing';
+        await new Promise(r => setTimeout(r, 0));
+
+        await finalOptimize(finalContainer);
+
+        let finalContent = finalContainer.innerHTML;
+
+        latestSafeContent = {
+            title: document.title,
+            url: window.location.href,
+            content: finalContent,
+            isRaw: usedFallback
+        };
+
+        console.timeEnd('[Cliption] Full Extraction');
+        currentPhase = 'Complete';
+
+        return {
+            title: document.title,
+            url: window.location.href,
+            content: finalContent,
+            isRaw: usedFallback
+        };
+    }
+
+    async function finalOptimize(container) {
+        container.querySelectorAll('style, link[rel="stylesheet"]').forEach(el => el.remove());
+        await new Promise(r => setTimeout(r, 0));
+
+        const allEls = container.querySelectorAll('*');
+        const chunkSize = 500;
+        for (let i = 0; i < allEls.length; i += chunkSize) {
+            const chunk = Array.from(allEls).slice(i, i + chunkSize);
+            chunk.forEach(el => {
+                el.removeAttribute('class');
+                el.removeAttribute('style');
+                Array.from(el.attributes).forEach(attr => {
+                    if (attr.name.startsWith('data-') && !attr.name.includes('src')) el.removeAttribute(attr.name);
+                    if (attr.name.startsWith('aria-')) el.removeAttribute(attr.name);
+                });
+            });
+            if (i > 0) await new Promise(r => setTimeout(r, 0));
+        }
+
+        container.querySelectorAll('svg').forEach(el => el.remove());
+    }
+
+    async function cleanCandidate(candidate, isTopCandidate) {
+        const baseURI = candidate.baseURI || document.baseURI;
+        const safeHTML = candidate.html;
+
+        const isTrusted = (candidate.score > 800000);
+
+        const workContainer = document.createElement('div');
+        workContainer.innerHTML = safeHTML;
+
+        workContainer.querySelectorAll('script, style').forEach(el => el.remove());
+        const originalTextLen = workContainer.textContent.length;
+
+        await new Promise(r => setTimeout(r, 0));
+        stripDataAttributes(workContainer);
+
+        const totalTextLength = workContainer.textContent.length;
+        removeSelectors(workContainer, JUNK_SELECTORS, totalTextLength, isTopCandidate);
+
+        await new Promise(r => setTimeout(r, 0));
+
+        if (!isTrusted) {
+            removeAdTexts(workContainer, AD_TEXT_PATTERNS, isTopCandidate);
+        } else {
+            console.log('[Cliption] Skipping removeAdTexts for trusted candidate.');
+        }
+
+        cleanupStructure(workContainer, isTopCandidate);
+
+        const cleanedTextLen = workContainer.textContent.length;
+
+        if (originalTextLen > 200 && cleanedTextLen < (originalTextLen * 0.2)) {
+            console.warn(`[Cliption] STOP LOSS TRIGGERED: Cleaning removed >80% text (${originalTextLen} -> ${cleanedTextLen}). Reverting to Conservative Mode.`);
+            return { isValid: true, container: createMinimalCleanContainer(safeHTML, baseURI), isConservative: true };
+        }
+
+        await new Promise(r => setTimeout(r, 0));
+        processImages(workContainer, baseURI);
+
+        const extractedText = workContainer.textContent.trim();
+        const extractedImages = workContainer.querySelectorAll('img').length;
+
+        let isValid = (extractedText.length > 50 || extractedImages >= 1);
+
+        if (isValid && isSecurityScript(extractedText)) {
+            console.warn('[Cliption] Result matched security script pattern.');
+            isValid = false;
+        } else if (isTopCandidate && !isValid && (extractedText.length > 0 || extractedImages > 0)) {
+            console.warn('[Cliption] Top #1 is marginally valid. Accepting to avoid fallback.');
+            isValid = true;
+        }
+
+        if (isValid) {
+            return { isValid: true, container: workContainer, isConservative: false };
+        } else {
+            if (isTopCandidate) {
+                if (isSecurityScript(safeHTML) || isSecurityScript(workContainer.textContent)) {
+                    return { isValid: false, container: workContainer };
+                }
+                console.warn('[Cliption] Top #1 candidate invalid. Forcing Conservative Mode.');
+                return { isValid: true, container: createMinimalCleanContainer(safeHTML, baseURI), isForcedTop: true };
+            }
+            return { isValid: false, container: workContainer };
+        }
+    }
+
+    function createMinimalCleanContainer(html, baseURI) {
+        const container = document.createElement('div');
+        container.innerHTML = html;
+        container.querySelectorAll('script, style, link, meta, noscript, svg, iframe').forEach(el => el.remove());
+        stripDataAttributes(container);
+        processImages(container, baseURI);
+        normalizeLinks(container, baseURI);
+        return container;
+    }
+
+    function stripDataAttributes(container) {
+        const xpath = document.evaluate('//comment()', container, null, XPathResult.ORDERED_NODE_SNAPSHOT_TYPE, null);
+        for (let i = 0; i < xpath.snapshotLength; i++) {
+            xpath.snapshotItem(i).remove();
+        }
+
+        container.querySelectorAll('[hidden], [style*="display: none"], [style*="display:none"]').forEach(el => el.remove());
+
+        const allEls = container.querySelectorAll('*');
+        allEls.forEach(el => {
+            Array.from(el.attributes).forEach(attr => {
+                if (attr.name.startsWith('data-') && !attr.name.startsWith('data-src') && !attr.name.startsWith('data-source')) {
+                    el.removeAttribute(attr.name);
+                }
+                if (attr.name.startsWith('on')) {
+                    el.removeAttribute(attr.name);
+                }
+            });
+        });
+    }
+
+    function searchCandidates(doc, isIframe = false, forceInclude = false) {
+        let results = [];
+        const baseURI = doc.baseURI || document.baseURI;
+
+        const knownSelectors = [
+            '.se-main-container', '#postViewArea', '#entry-body', '.se_doc_viewer', '.se-viewer', '.post_ct',
+            '.email-body', '.newsletter-content', 'div[class*="maily"]',
+            '.stb-container', '.post-content', '.article-body', '.entry-content', '.news-view-body', '.view-content',
+            'article', '[role="main"]', '.tt-body-page', '.letter-body', '.newsletter-body', '#content', '.content'
+        ];
+
+        for (const sel of knownSelectors) {
+            const el = doc.querySelector(sel);
+            if (el) {
+                if (isSecurityElement(el)) continue;
+                results.push({ element: isIframe ? null : el, html: el.innerHTML, score: 999999, baseURI: baseURI });
+            }
+        }
+
+        const elements = Array.from(doc.querySelectorAll('section, main, div, td, table, article'));
+        elements.forEach(el => {
+            if (!el.textContent || el.textContent.length < 50) return; // Lowered threshold 
+
+            if (el.tagName === 'SCRIPT' || el.tagName === 'STYLE') return;
+            if (isSecurityElement(el)) return;
+            if (el.matches && JUNK_SELECTORS.some(sel => { try { return el.matches(sel); } catch (e) { return false; } })) return;
+
+            const score = getScore(el);
+            if (forceInclude || score > 50) {
+                results.push({ element: isIframe ? null : el, html: el.innerHTML, score: score, baseURI: baseURI });
+            }
         });
 
-        // 3. iframe 내부 재귀 탐색
-        if (!isIframe) { // 무한 루프 방지 (1뎁스만)
-            const iframes = doc.querySelectorAll('iframe');
-            iframes.forEach(frame => {
-                // [Fix] iframe 자체가 광고면 내부를 들여다보지 말 것! (재귀 방지)
-                // junkSelectors에 걸리거나, src에 'ad', 'banner' 등이 포함되면 스킵
-                if (junkSelectors.some(sel => {
-                    try { return frame.matches(sel); } catch (e) { return false; }
-                })) {
-                    // console.log('Skipping ad iframe:', frame.src);
-                    return;
-                }
+        if (!isIframe) {
+            doc.querySelectorAll('iframe').forEach(frame => {
+                const src = frame.src || '';
+                if (src.includes('google') || src.includes('recaptcha') || src.includes('doubleclick') || src.includes('sodar') || src.includes('facebook') || src.includes('ad')) return;
 
-                if (frame.src && (frame.src.includes('ader.naver.com') || frame.src.includes('ad.'))) {
-                    return;
-                }
+                if (isSecurityElement(frame)) return;
 
                 try {
                     const frameDoc = frame.contentDocument || frame.contentWindow.document;
                     if (frameDoc) {
-                        const result = searchCandidate(frameDoc, true);
-                        if (result && result.element) {
-                            // iframe 내부 요소는 직접 반환 불가 (DOM 트리 다름) -> frameDoc.body 전체를 후보로?
-                            // 아니면 여기서 내용을 추출? 복잡함.
-                            // 가장 간단한 방법: iframe document의 body를 후보로 추가.
-                            allCandidates.push(frameDoc.body);
-                        }
+                        const innerResults = searchCandidates(frameDoc, true, forceInclude);
+                        results.push(...innerResults);
                     }
                 } catch (e) { }
             });
         }
 
-        const best = allCandidates.reduce((best, el) => {
-            // style, script 태그는 제외
-            if (!el || el.tagName === 'SCRIPT' || el.tagName === 'STYLE') return best;
+        return results;
+    }
 
-            // [Fix] 광고성 컨테이너 배제 (오탐 방지: product 등 제거)
+    function isSecurityElement(el) {
+        if (!el) return false;
+        try {
             const id = el.id ? el.id.toLowerCase() : '';
             const cls = el.className ? (typeof el.className === 'string' ? el.className.toLowerCase() : '') : '';
-
-            // 'product'는 본문일 수 있으므로 제거. 'ad_', 'banner' 등 명확한 것만.
-            if (id.includes('ad_') || id.includes('banner') ||
-                cls.includes('ad_') || cls.includes('banner') || cls.includes('revenue') ||
-                id === 'ad' || cls === 'ad') {
-                return best;
+            if (id.includes('recaptcha') || id.includes('googlesyndication') || id.includes('sodar') || id.includes('dable')) return true;
+            if (cls.includes('recaptcha') || cls.includes('google_ads') || cls.includes('dable')) return true;
+            if (el.tagName === 'IFRAME') {
+                const src = el.src || '';
+                if (src.includes('recaptcha') || src.includes('google') || src.includes('clarity') || src.includes('pixel') || src.includes('doubleclick')) return true;
             }
-
-            // [New] junkSelectors에 포함되면 즉시 탈락 (본인이 광고 컨테이너인 경우)
-            // matches() 지원 여부 확인
-            if (el.matches && junkSelectors.some(sel => {
-                try { return el.matches(sel); } catch (e) { return false; }
-            })) {
-                return best;
-            }
-
-            // [New] 텍스트 내용 검사 (ader.naver.com 등)
-            if (el.innerText && (
-                el.innerText.includes('ader.naver.com') ||
-                el.innerText.includes('HEIZE MOTORS')
-            )) {
-                return best;
-            }
-
-            // 텍스트 길이 비교
-            const textLen = el.innerText ? el.innerText.length : 0;
-            if (textLen > (best ? best.score : 0)) {
-                return { element: el, score: textLen };
-            }
-            return best;
-        }, null);
-
-        return best;
+        } catch (e) { }
+        return false;
     }
 
-    const bestCandidate = searchCandidate(document);
-    let mainContainer = bestCandidate ? bestCandidate.element : null;
+    function getScore(el) {
+        if (!el || el.tagName === 'SCRIPT' || el.tagName === 'STYLE') return 0;
+        if (isSecurityElement(el)) return -9999;
 
-    if (!mainContainer) {
-        console.error('[Cliption] No suitable content container found even after global search.');
-        // [Fix] body가 광고 덩어리일 수도 있으므로 최소한의 필터링 후 사용?
-        // 일단 body 반환하되, junkSelectors가 나중에 처리하도록 둠.
-        mainContainer = document.body;
-    } else {
-        console.log('[Cliption] Best container found:', mainContainer.tagName, mainContainer.id, mainContainer.className, 'Score:', bestCandidate ? bestCandidate.score : 0);
+        const id = el.id ? el.id.toLowerCase() : '';
+        const cls = el.className ? (typeof el.className === 'string' ? el.className.toLowerCase() : '') : '';
+        if (id.includes('ad_') || cls.includes('ad_') || cls.includes('banner') || cls.includes('revenue')) return 0;
+        if (el.matches && JUNK_SELECTORS.some(sel => { try { return el.matches(sel); } catch (e) { return false; } })) return 0;
+
+        const textContent = el.innerText || el.textContent || "";
+        let textLen = textContent.length;
+
+        const codeKeywords = ['var ', 'function', 'const ', 'let ', 'window.', 'document.', 'return ', 'if(', 'for(', 'while(', 'JSON.', '=>', '({', '})'];
+        let codeMatches = 0;
+        codeKeywords.forEach(kw => {
+            if (textContent.includes(kw)) codeMatches++;
+        });
+
+        if (codeMatches > 5 && textLen < 500) {
+            return -9999;
+        }
+
+        if (textLen < 30) return 0;
+
+
+        const paragraphs = el.getElementsByTagName('p');
+        let pScore = 0;
+        let validP = 0;
+        for (let i = 0; i < Math.min(paragraphs.length, 50); i++) {
+            if (paragraphs[i].textContent.length > 30) {
+                validP++;
+                pScore += 50;
+            }
+        }
+
+        const imgs = el.getElementsByTagName('img');
+        let imgScore = imgs.length * 200;
+
+        if (textLen > 200) {
+            const links = el.getElementsByTagName('a');
+            let linkLen = 0;
+            for (let i = 0; i < Math.min(links.length, 50); i++) {
+                linkLen += links[i].textContent.length;
+            }
+            const linkDensity = linkLen / textLen;
+            if (linkDensity > 0.5) {
+                textLen = textLen * (1 - linkDensity);
+            }
+        }
+
+        let score = textLen + pScore + imgScore;
+
+        if (el.tagName === 'ARTICLE' || el.tagName === 'MAIN' || el.tagName === 'SECTION') score += 5000;
+        if (WHITELIST_CLASSES.some(c => cls.includes(c)) || WHITELIST_IDS.includes(id)) score += 5000;
+
+        // [New] Boost for content-like classes
+        if (cls.includes('content') || cls.includes('body') || cls.includes('post') || cls.includes('entry') || cls.includes('article')) score += 2000;
+
+        return score;
     }
 
-    // 2. 광고 및 불필요 요소 제거 (Relaxed & Logged)
-    junkSelectors.forEach(sel => {
-        const elements = mainContainer.querySelectorAll(sel);
-        if (elements.length > 0) {
-            console.log(`[Cliption] Removing ${elements.length} elements matching selector: ${sel}`);
-            elements.forEach(el => el.remove());
-        }
-    });
-
-    // 텍스트 기반 삭제 (휴리스틱 강화)
-    const nodes = mainContainer.querySelectorAll('div, section, p, h3, h4, strong, b');
-    nodes.forEach(el => {
-        if (!el.isConnected) return;
-        const text = el.innerText.trim();
-
-        // [New] 사용자 요청 "주목할 만한 상품" 등 다시 포함 (단, 정확도 높임)
-        if (text === '광고' ||
-            text.includes('파워링크') ||
-            text.includes('NAVER 지식iN') ||
-            text.includes('주목할 만한 상품') ||
-            text.startsWith('NAVER잠깐')) {
-
-            console.log(`[Cliption] Removing element with text (Heuristic): ${text.substring(0, 30)}...`);
-            el.remove();
-
-            // 만약 이 요소가 섹션 헤더였다면, 그 부모 컨테이너(섹션 전체)도 날려야 할 수 있음
-            // 하지만 위험하므로 일단 본인만 삭제
-        }
-    });
-
-    const imgs = Array.from(mainContainer.querySelectorAll('img'));
-    console.log(`[Cliption] Processing ${imgs.length} images...`);
-
-    // 3. 이미지 처리 및 절대경로 변환 (통합)
-    // [Fix] 노션 API는 Data URL을 지원하지 않거나(용량 문제) 거부할 수 있음.
-    // 또한 네이버 이미지는 Referrer 차단으로 인해 프록시가 필수임.
-    imgs.forEach(img => {
-        let src = img.getAttribute('data-source') || img.getAttribute('data-lazy-src') || img.src;
-
-        // [New] 쇼핑 광고 이미지 필터링 (shopping-phinf)
-        if (src && (src.includes('shopping-phinf') || src.includes('shop-phinf'))) {
-            // console.log(`[Cliption] Filtering Shopping Image: ${src.substring(0, 30)}...`);
-            img.remove();
-            return;
-        }
-
-        if (src) {
-            // 1. 절대 경로로 변환 (필수)
-            try {
-                src = new URL(src, document.baseURI).href;
-            } catch (e) {
-                // Invalid URL -> Skip or remove
-                img.remove();
-                return;
+    function removeSelectors(container, selectors, totalLength, isTopCandidate = false) {
+        selectors.forEach(sel => {
+            if (isTopCandidate) {
             }
 
-            // 2. 네이버 이미지 프록시 처리 (weserv.nl)
-            if (src.includes('pstatic.net') || src.includes('blog.naver.com') || src.includes('post-phinf')) {
-                // SSL 대응: 그냥 전체 주소를 인코딩해서 넘기면 됨.
-                // output=webp, w=800, q=80 최적화
-                const proxyUrl = `https://images.weserv.nl/?url=${encodeURIComponent(src)}&output=webp&w=800&q=80`;
+            const elements = container.querySelectorAll(sel);
+            elements.forEach(el => {
+                if (el === container) return;
 
-                img.setAttribute('src', proxyUrl);
-                img.src = proxyUrl;
-                img.setAttribute('data-original-src', src);
+                if (el.tagName === 'SCRIPT' || el.tagName === 'STYLE') {
+                    el.remove();
+                    return;
+                }
 
-                // 가로/세로 속성 제거 (반응형 보장)
-                img.removeAttribute('width');
-                img.removeAttribute('height');
-                img.style.width = 'auto';
-                img.style.height = 'auto';
+                if (WHITELIST_CLASSES.some(cls => el.classList.contains(cls)) ||
+                    WHITELIST_IDS.includes(el.id)) return;
 
-                // console.log(`[Cliption] Image Proxied: ${src.substring(0, 30)}... -> ${proxyUrl.substring(0, 50)}...`);
-            } else {
-                img.setAttribute('src', src);
-                img.src = src;
+                const elLen = el.textContent ? el.textContent.length : 0;
+
+                if (totalLength > 100 && elLen > (totalLength * 0.3)) {
+                    console.warn(`[Cliption] Skipped removal of ${sel} (contains ${elLen}/${totalLength} chars)`);
+                    return;
+                }
+
+                el.remove();
+            });
+        });
+    }
+
+    function removeAdTexts(container, patterns, isTopCandidate = false) {
+        const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT, null, false);
+        let node;
+        const nodesToRemove = new Set();
+
+        while (node = walker.nextNode()) {
+            const text = node.nodeValue;
+            if (!text) continue;
+            if (patterns.some(p => text.includes(p))) {
+                let parent = node.parentNode;
+                if (parent && parent !== container) {
+                    if (parent === container) continue;
+
+                    if (WHITELIST_CLASSES.some(cls => parent.classList.contains(cls)) ||
+                        WHITELIST_IDS.includes(parent.id)) continue;
+
+                    const parentTextLen = parent.textContent ? parent.textContent.length : 0;
+                    if (parentTextLen > CONFIG.SAFE_TEXT_LENGTH) {
+                        patterns.forEach(p => {
+                            if (node.nodeValue.includes(p)) {
+                                if (isTopCandidate) console.log(`[Cliption] Removing text pattern "${p}" from safe block (Top Candidate).`);
+                                node.nodeValue = node.nodeValue.replace(p, '');
+                            }
+                        });
+                    } else if (REMOVABLE_TAGS.includes(parent.tagName)) {
+                        nodesToRemove.add(parent);
+                    } else {
+                        node.nodeValue = '';
+                    }
+                }
             }
-
-            // 가로 사이즈 제한 해제 (공통)
-            img.style.maxWidth = '100%';
-            img.style.display = 'block';
-        } else {
-            // src가 없는 이미지는 제거 (투명 gif 등)
-            img.remove();
         }
-    });
+        nodesToRemove.forEach(el => el.remove());
 
-    // 4. 최종적으로 빈 태그(p, div, span) 및 hr 제거 (Aggressive Cleanup)
-    // [Fix] 이전에 누락된 로직 복구
-    for (let i = 0; i < 3; i++) {
-        const emptyNodes = mainContainer.querySelectorAll('p, div, span, strong, b, em, i, u');
-        emptyNodes.forEach(el => {
-            // 자식 요소가 없고, 텍스트도 공백인 경우 (이미지, 비디오 등은 제외)
-            if (el.children.length === 0 && !el.innerText.trim()) {
+        const blocks = container.querySelectorAll('div, section, p, h3, h4, strong, b');
+        blocks.forEach(el => {
+            const text = el.textContent.trim();
+            if (patterns.includes(text) || text.startsWith('NAVER잠깐')) {
+                if (WHITELIST_CLASSES.some(cls => el.classList.contains(cls)) ||
+                    WHITELIST_IDS.includes(el.id)) return;
+                if (el === container) return;
+                if (isTopCandidate && el.textContent.length > 100) {
+                    console.warn(`[Cliption] Protected potential ad block due to length: ${el.tagName}`);
+                    return;
+                }
                 el.remove();
             }
         });
     }
 
-    // [New] HR 태그 제거 (구분선이 찌꺼기로 남는 경우 많음)
-    mainContainer.querySelectorAll('hr').forEach(hr => hr.remove());
-
-    // [New] 링크 중에 텍스트도 없고 이미지도 없는 "투명 링크" 제거
-    mainContainer.querySelectorAll('a').forEach(a => {
-        const hasImg = a.querySelector('img');
-        const hasText = a.innerText.trim();
-        if (!hasImg && !hasText) {
-            a.remove();
-        }
-    });
-
-    // 4. 링크 및 이미지 URL 절대 경로 변환 (Invalid URL 방지)
-    const links = mainContainer.querySelectorAll('a');
-    links.forEach(a => {
-        try {
-            if (a.href) {
-                a.href = new URL(a.href, document.baseURI).href;
+    function processImages(container, baseURI) {
+        const imgs = Array.from(container.querySelectorAll('img'));
+        imgs.forEach(img => {
+            let src = img.getAttribute('data-source') || img.getAttribute('data-lazy-src') || img.src;
+            if (src && (src.includes('shopping-phinf') || src.includes('shop-phinf') || src.includes('sticker'))) {
+                img.remove();
+                return;
             }
-        } catch (e) {
-            console.error('Link normalization failed:', a.href);
-        }
-    });
-
-    imgs.forEach(img => {
-        try {
-            if (img.src) {
-                img.src = new URL(img.src, document.baseURI).href;
-                img.setAttribute('src', img.src);
+            if (src) {
+                try {
+                    src = new URL(src, baseURI).href;
+                } catch (e) {
+                    img.remove();
+                    return;
+                }
+                if (src.includes('pstatic.net') || src.includes('blog.naver.com') || src.includes('post-phinf')) {
+                    const proxyUrl = `https://images.weserv.nl/?url=${encodeURIComponent(src)}&output=webp&w=800&q=80`;
+                    img.setAttribute('src', proxyUrl);
+                    img.src = proxyUrl;
+                    img.setAttribute('data-original-src', src);
+                    img.removeAttribute('width');
+                    img.removeAttribute('height');
+                    img.style.width = 'auto';
+                    img.style.height = 'auto';
+                } else {
+                    img.setAttribute('src', src);
+                    img.src = src;
+                }
+                img.style.maxWidth = '100%';
+                img.style.display = 'block';
+            } else {
+                img.remove();
             }
-        } catch (e) { }
-    });
+        });
+    }
 
-    const finalContent = mainContainer.innerHTML;
-    console.log('[Cliption] Final content length:', finalContent.length);
+    function normalizeLinks(container, baseURI) {
+        container.querySelectorAll('a').forEach(a => {
+            try {
+                if (a.href) {
+                    a.href = new URL(a.href, baseURI).href;
+                }
+            } catch (e) { }
+        });
+    }
 
-    // 5. 최종 결과 반환
-    return {
-        title: document.title,
-        url: window.location.href,
-        content: finalContent,
-        isRaw: true
-    };
-}
+    function cleanupStructure(container, isTopCandidate = false) {
+        for (let i = 0; i < 3; i++) {
+            const emptyNodes = container.querySelectorAll('p, div, span, strong, b, em, i, u');
+            emptyNodes.forEach(el => {
+                if (WHITELIST_CLASSES.some(cls => el.classList.contains(cls)) ||
+                    WHITELIST_IDS.includes(el.id)) return;
+                if (el.children.length === 0 && !el.textContent.trim() && el.querySelectorAll('img').length === 0) {
+                    if (el === container) return;
+                    el.remove();
+                }
+            });
+        }
+        container.querySelectorAll('hr').forEach(hr => hr.remove());
+        container.querySelectorAll('a').forEach(a => {
+            const hasImg = a.querySelector('img');
+            const hasText = a.textContent.trim();
+            if (!hasImg && !hasText) {
+                a.remove();
+            }
+        });
+    }
+
+})();

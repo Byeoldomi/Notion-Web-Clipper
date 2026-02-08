@@ -4,6 +4,7 @@
     "version": "1.0",
     "description": "A simple extension to clip web content.",
     "permissions": [
+        "tabs",
         "activeTab",
         "scripting",
         "storage",
@@ -11,7 +12,9 @@
         "clipboardRead"
     ],
     "host_permissions": [
-        "https://api.notion.com/*"
+        "https://api.notion.com/*",
+        "*://*.pstatic.net/*",
+        "*://*.naver.com/*"
     ],
     "options_page": "options.html",
     "action": {
@@ -32,7 +35,8 @@
             ],
             "js": [
                 "content.js"
-            ]
+            ],
+            "all_frames": true
         }
     ],
     "icons": {
